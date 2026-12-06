@@ -17,6 +17,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 
 object Native {
@@ -24,7 +26,10 @@ object Native {
     external fun start(): Boolean
     external fun stop()
     external fun midi(status: Int, d1: Int, d2: Int)
+    external fun setParam(id: Int, v: Float)
 }
+
+private class Param(val name: String, val id: Int, val min: Float, val max: Float, val def: Float)
 
 /** Tastiera a schermo di un'ottava (7 tasti bianchi + 5 neri), multitouch.
  *  La velocity dipende dall'altezza del tocco: in alto piano, in basso forte. */
@@ -141,7 +146,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         status = TextView(this).apply {
-            text = "Ver.2 - Tastiera a schermo attiva. Collega una tastiera MIDI (USB/OTG) per usarla."
+            text = "VERSIONE 3 - Tastiera a schermo attiva. Collega una tastiera MIDI (USB/OTG) per usarla."
             textSize = 16f; setPadding(24, 32, 24, 16)
         }
         val kb = KeyboardView(this)
@@ -173,10 +178,47 @@ class MainActivity : Activity() {
             addView(btnUp)
             addView(pedal)
         }
+        val params = listOf(
+            Param("Volume", 0, 0.2f, 3f, 1f),
+            Param("Brillantezza", 1, 0.3f, 3f, 1f),
+            Param("Sustain", 2, 0.3f, 3f, 1f),
+            Param("Smorzamento acuti", 3, 0.2f, 4f, 1f),
+            Param("Inarmonicita", 4, 0f, 4f, 1f),
+            Param("Riverbero", 5, 0f, 1f, 0.25f),
+            Param("Cassa", 6, 0f, 1f, 0.5f)
+        )
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 8) }
+        for (p in params) {
+            val label = TextView(this)
+            val bar = SeekBar(this).apply {
+                max = 100
+                progress = ((p.def - p.min) / (p.max - p.min) * 100).toInt()
+            }
+            fun upd() {
+                val v = p.min + (p.max - p.min) * bar.progress / 100f
+                label.text = p.name + ": " + String.format("%.2f", v)
+                Native.setParam(p.id, v)
+            }
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) { upd() }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+            upd()
+            panel.addView(label)
+            panel.addView(bar)
+        }
+        val scroll = ScrollView(this).apply { addView(panel); visibility = View.GONE }
+        val toggle = Button(this).apply {
+            text = "Regola suono"
+            setOnClickListener { scroll.visibility = if (scroll.visibility == View.GONE) View.VISIBLE else View.GONE }
+        }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(status)
             addView(row)
+            addView(toggle)
+            addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(kb, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         })
         Native.start()
