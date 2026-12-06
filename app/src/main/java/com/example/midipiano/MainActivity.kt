@@ -146,7 +146,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         status = TextView(this).apply {
-            text = "VERSIONE 3 - Tastiera a schermo attiva. Collega una tastiera MIDI (USB/OTG) per usarla."
+            text = "VERSIONE 4 - Tastiera a schermo attiva. Collega una tastiera MIDI (USB/OTG) per usarla."
             textSize = 16f; setPadding(24, 32, 24, 16)
         }
         val kb = KeyboardView(this)
