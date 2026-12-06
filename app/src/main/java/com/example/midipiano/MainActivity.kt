@@ -1,6 +1,10 @@
 package com.example.midipiano
 
 import android.app.Activity
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiManager
@@ -8,7 +12,9 @@ import android.media.midi.MidiReceiver
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -18,6 +24,85 @@ object Native {
     external fun start(): Boolean
     external fun stop()
     external fun midi(status: Int, d1: Int, d2: Int)
+}
+
+/** Tastiera a schermo di un'ottava (7 tasti bianchi + 5 neri), multitouch.
+ *  La velocity dipende dall'altezza del tocco: in alto piano, in basso forte. */
+class KeyboardView(ctx: Context) : View(ctx) {
+    var base = 60
+        set(v) { releaseAll(); field = v; invalidate() }
+    private val whites = intArrayOf(0, 2, 4, 5, 7, 9, 11)
+    private val blacks = intArrayOf(1, 3, 6, 8, 10)
+    private val blackCenter = floatArrayOf(1f, 2f, 4f, 5f, 6f)
+    private val down = HashMap<Int, Int>()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun noteAt(x: Float, y: Float): Int {
+        val w = width / 7f
+        if (y < height * 0.6f) {
+            for (i in blacks.indices)
+                if (Math.abs(x - blackCenter[i] * w) < w * 0.3f) return base + blacks[i]
+        }
+        return base + whites[(x / w).toInt().coerceIn(0, 6)]
+    }
+
+    private fun press(id: Int, x: Float, y: Float) {
+        val n = noteAt(x, y)
+        down[id] = n
+        val vel = (40 + 80 * (y / height)).toInt().coerceIn(30, 127)
+        Native.midi(0x90, n, vel)
+    }
+
+    private fun release(id: Int) {
+        val n = down.remove(id)
+        if (n != null) Native.midi(0x80, n, 0)
+    }
+
+    private fun releaseAll() {
+        down.values.toList().forEach { Native.midi(0x80, it, 0) }
+        down.clear()
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = e.actionIndex
+                press(e.getPointerId(i), e.getX(i), e.getY(i))
+            }
+            MotionEvent.ACTION_MOVE -> for (i in 0 until e.pointerCount) {
+                val id = e.getPointerId(i)
+                if (down[id] != noteAt(e.getX(i), e.getY(i))) {
+                    release(id)
+                    press(id, e.getX(i), e.getY(i))
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> release(e.getPointerId(e.actionIndex))
+            MotionEvent.ACTION_CANCEL -> releaseAll()
+        }
+        invalidate()
+        return true
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width / 7f
+        val h = height.toFloat()
+        val on = down.values.toSet()
+        for (i in 0 until 7) {
+            paint.style = Paint.Style.FILL
+            paint.color = if (base + whites[i] in on) Color.rgb(150, 200, 255) else Color.WHITE
+            c.drawRect(i * w, 0f, (i + 1) * w, h, paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.BLACK
+            paint.strokeWidth = 3f
+            c.drawRect(i * w, 0f, (i + 1) * w, h, paint)
+        }
+        paint.style = Paint.Style.FILL
+        for (i in blacks.indices) {
+            paint.color = if (base + blacks[i] in on) Color.GRAY else Color.BLACK
+            val cx = blackCenter[i] * w
+            c.drawRect(cx - w * 0.3f, 0f, cx + w * 0.3f, h * 0.6f, paint)
+        }
+    }
 }
 
 class MainActivity : Activity() {
@@ -56,20 +141,43 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         status = TextView(this).apply {
-            text = "Collega una tastiera MIDI (USB/OTG)"; textSize = 18f; setPadding(32, 64, 32, 32)
+            text = "Tastiera a schermo attiva. Collega una tastiera MIDI (USB/OTG) per usarla."
+            textSize = 16f; setPadding(24, 32, 24, 16)
         }
-        val test = Button(this).apply {
-            text = "Prova: DO centrale (tieni premuto)"
-            setOnTouchListener { _, e ->
-                when (e.action) {
-                    MotionEvent.ACTION_DOWN -> Native.midi(0x90, 60, 100)
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> Native.midi(0x80, 60, 0)
-                }
-                true
+        val kb = KeyboardView(this)
+        val oct = TextView(this).apply { textSize = 16f; gravity = Gravity.CENTER }
+        fun refresh() { oct.text = "Ottava DO" + (kb.base / 12 - 1) }
+        refresh()
+        val btnDown = Button(this).apply {
+            text = "Ottava -"
+            setOnClickListener { kb.base = (kb.base - 12).coerceAtLeast(24); refresh() }
+        }
+        val btnUp = Button(this).apply {
+            text = "Ottava +"
+            setOnClickListener { kb.base = (kb.base + 12).coerceAtMost(96); refresh() }
+        }
+        var ped = false
+        val pedal = Button(this).apply {
+            text = "Pedale: OFF"
+            setOnClickListener {
+                ped = !ped
+                Native.midi(0xB0, 64, if (ped) 127 else 0)
+                text = "Pedale: " + (if (ped) "ON" else "OFF")
             }
         }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(btnDown)
+            addView(oct, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(btnUp)
+            addView(pedal)
+        }
         setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; addView(status); addView(test)
+            orientation = LinearLayout.VERTICAL
+            addView(status)
+            addView(row)
+            addView(kb, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         })
         Native.start()
         mm.devices.forEach { connect(it) }
