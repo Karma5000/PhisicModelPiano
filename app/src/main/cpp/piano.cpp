@@ -49,7 +49,7 @@ struct Allpass {
 
 struct Voice {
     Mode m[kMaxModes]; int n = 0;
-    float env = 0, rel = 1.f, noise = 0, noiseLp = 0;
+    float env = 0, rel = 1.f, noise = 0, noiseLp = 0, atk = 1.f, atkStep = 0.f;
     int note = -1; bool active = false, keyUp = false, releasing = false;
     uint32_t age = 0, rng = 1;
 
@@ -65,16 +65,18 @@ struct Voice {
         float f0   = 440.f * std::pow(2.f, (nt - 69) / 12.f);
         float B    = 1.2e-4f * std::exp(0.05f * (nt - 21)) * inh;
         float t60n = 40.f * std::exp(-0.032f * (nt - 21)) * sustain;
-        float fc   = (600.f + 5500.f * vel * vel) * bright;
+        float fc   = (250.f + 3500.f * vel * vel) * bright;   // feltro: piu' morbido
         float x0   = 0.125f;
-        float gain = 0.35f * std::pow(vel, 1.3f);
+        float gain = 0.5f * std::pow(vel, 1.3f);
         float tr   = 0.12f + 0.6f * std::exp(-0.04f * (nt - 21));
         rel = std::exp(-6.9078f / (tr * sr));
-        noise = 0.03f * vel * vel; noiseLp = 0.f;
+        noise = 0.4f * vel * vel; noiseLp = 0.f;
+        atk = 0.f; atkStep = 1.f / ((0.002f + 0.004f * (1.f - vel)) * sr);   // attacco 2-6 ms
         for (int k = 1; k <= 60; k++) {
             float fk = k * f0 * std::sqrt(1.f + B * k * k);
             if (fk > 10000.f || fk > 0.45f * sr) break;
-            float a = gain * std::sin(kPi * k * x0) / k / (1.f + (fk / fc) * (fk / fc));
+            float x2 = (fk / fc) * (fk / fc);
+            float a = gain * std::sin(kPi * k * x0) / k / ((1.f + x2) * std::sqrt(1.f + x2));
             float t60 = t60n / (1.f + hf * std::pow(fk / 1500.f, 1.6f));
             if (k <= 12) {
                 add(fk, a, std::min(t60, std::max(0.25f, 0.12f * t60)), sr);  // suono immediato
@@ -94,10 +96,11 @@ struct Voice {
         }
         rng = rng * 1664525u + 1013904223u;
         float nz = ((rng >> 8) * (1.f / 8388608.f) - 1.f) * noise;
-        noiseLp += 0.2f * (nz - noiseLp); noise *= 0.9992f;
+        noiseLp += 0.03f * (nz - noiseLp); noise *= 0.9990f;   // tonfo grave, non uno scatto
         s += noiseLp;
         if (releasing) { env *= rel; if (env < 1e-4f) active = false; }
-        return s * env;
+        if (atk < 1.f) atk = std::min(1.f, atk + atkStep);
+        return s * env * atk;
     }
 };
 
